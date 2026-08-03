@@ -6,16 +6,68 @@ import { ModelPicker } from "@/components/ModelPicker";
 import { invoke, isTauri } from "@/lib/tauri";
 import { useProvider, providerLabel } from "@/lib/provider";
 
-const ANTHROPIC_MODELS: { id: string; label: string; note: string }[] = [
-  { id: "opus", label: "Opus", note: "Most capable · priciest" },
-  { id: "sonnet", label: "Sonnet", note: "Balanced default" },
-  { id: "haiku", label: "Haiku", note: "Fastest · cheapest" },
+interface ModelOption {
+  id: string;
+  label: string;
+  note?: string;
+  /** Billed as extra credits on top of the plan (Fable). */
+  credits?: boolean;
+}
+
+/**
+ * The full Anthropic model catalogue exposed to `/model`. Aliases stay at the
+ * top for one-tap switching; the grouped families let a power user pin an exact
+ * generation. Fable is flagged because it draws on paid credits, not the plan.
+ */
+const MODEL_GROUPS: { group: string; models: ModelOption[] }[] = [
+  {
+    group: "Quick switch",
+    models: [
+      { id: "opus", label: "Opus", note: "Alias · most capable" },
+      { id: "sonnet", label: "Sonnet", note: "Alias · balanced default" },
+      { id: "haiku", label: "Haiku", note: "Alias · fastest, cheapest" },
+      { id: "opusplan", label: "Opus Plan", note: "Opus plans, Sonnet writes" },
+    ],
+  },
+  {
+    group: "Fable",
+    models: [
+      { id: "claude-fable-5", label: "Fable 5", note: "Creative flagship", credits: true },
+    ],
+  },
+  {
+    group: "Opus",
+    models: [
+      { id: "claude-opus-5", label: "Opus 5", note: "Newest Opus" },
+      { id: "claude-opus-4-8", label: "Opus 4.8" },
+      { id: "claude-opus-4-7", label: "Opus 4.7" },
+      { id: "claude-opus-4-6", label: "Opus 4.6" },
+      { id: "claude-opus-4-1", label: "Opus 4.1" },
+      { id: "claude-opus-4", label: "Opus 4" },
+    ],
+  },
+  {
+    group: "Sonnet",
+    models: [
+      { id: "claude-sonnet-5", label: "Sonnet 5", note: "Newest Sonnet" },
+      { id: "claude-sonnet-4-5", label: "Sonnet 4.5" },
+      { id: "claude-sonnet-4", label: "Sonnet 4" },
+      { id: "claude-3-7-sonnet", label: "Sonnet 3.7" },
+    ],
+  },
+  {
+    group: "Haiku",
+    models: [
+      { id: "claude-haiku-4-5", label: "Haiku 4.5", note: "Newest Haiku" },
+      { id: "claude-3-5-haiku", label: "Haiku 3.5" },
+    ],
+  },
 ];
 
 /**
  * Per-session model switch — sends `/model <name>` to the live CLI. With a
- * subscription the Anthropic trio is offered; on Ollama/custom providers any
- * model name the endpoint serves can be typed in.
+ * subscription the full Anthropic catalogue is offered; on Ollama/custom
+ * providers any model name the endpoint serves can be typed in.
  */
 export function ModelMenu({ sessionId }: { sessionId: string }) {
   const [open, setOpen] = useState(false);
@@ -43,7 +95,7 @@ export function ModelMenu({ sessionId }: { sessionId: string }) {
           align="end"
           sideOffset={6}
           className={`glass elev-2 z-50 rounded-[var(--r-3)] border border-border-strong p-1.5 ${
-            provider.kind === "subscription" ? "w-64" : "w-80"
+            provider.kind === "subscription" ? "w-72" : "w-80"
           }`}
         >
           <div className="flex items-center justify-between px-2 py-1">
@@ -52,19 +104,56 @@ export function ModelMenu({ sessionId }: { sessionId: string }) {
           </div>
 
           {provider.kind === "subscription" ? (
-            ANTHROPIC_MODELS.map((m) => (
-              <button
-                key={m.id}
-                onClick={() => choose(m.id)}
-                className="flex w-full items-center gap-2 rounded-[var(--r-2)] px-2 py-1.5 text-left hover:bg-surface-raised"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] text-text">{m.label}</p>
-                  <p className="text-[11px] text-text-muted">{m.note}</p>
-                </div>
-                {picked === m.id && <Check size={13} className="text-text" />}
-              </button>
-            ))
+            <div className="flex flex-col">
+              <div className="max-h-[340px] overflow-y-auto pr-0.5">
+                {MODEL_GROUPS.map((g) => (
+                  <div key={g.group} className="mb-0.5">
+                    <p className="px-2 pb-0.5 pt-1.5 text-[9px] font-medium uppercase tracking-[0.12em] text-text-disabled">
+                      {g.group}
+                    </p>
+                    {g.models.map((m) => (
+                      <button
+                        key={m.id}
+                        onClick={() => choose(m.id)}
+                        className="flex w-full items-center gap-2 rounded-[var(--r-2)] px-2 py-1.5 text-left hover:bg-surface-raised"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="flex items-center gap-1.5 text-[13px] text-text">
+                            {m.label}
+                            {m.credits && (
+                              <span className="rounded-[var(--r-1)] border border-[color-mix(in_srgb,var(--red)_45%,transparent)] px-1 py-px text-[9px] font-medium text-accent-hover">
+                                uses credits
+                              </span>
+                            )}
+                          </p>
+                          {m.note && <p className="truncate text-[11px] text-text-muted">{m.note}</p>}
+                        </div>
+                        {picked === m.id && <Check size={13} className="shrink-0 text-text" />}
+                      </button>
+                    ))}
+                  </div>
+                ))}
+              </div>
+
+              <div className="mt-1 flex items-center gap-1.5 border-t border-border px-1 pt-1.5">
+                <input
+                  value={custom}
+                  onChange={(e) => setCustom(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && choose(custom)}
+                  placeholder="…or type any model id"
+                  spellCheck={false}
+                  className="min-w-0 flex-1 rounded-[var(--r-1)] border border-border bg-bg px-2 py-1.5 font-mono text-[11px] text-text outline-none placeholder:text-text-disabled focus:border-border-hover"
+                />
+                <button
+                  onClick={() => choose(custom)}
+                  disabled={!custom.trim()}
+                  className="text-text-muted hover:text-text disabled:opacity-40"
+                  aria-label="Switch"
+                >
+                  <CornerDownLeft size={14} />
+                </button>
+              </div>
+            </div>
           ) : (
             <div className="flex flex-col gap-1.5 px-1 pb-1">
               {provider.model && (

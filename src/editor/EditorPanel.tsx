@@ -241,15 +241,18 @@ export function EditorPanel({ session }: { session: Session | null }) {
             </div>
           </>
         ) : (
+          // No file open yet: keep the editor pane blank (VS Code-style empty
+          // group) — the "Select a file" placeholder only mattered as noise.
+          // Surface a loading spinner or an open error if there is one.
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
             {loading ? (
               <Loader2 size={18} className="animate-spin text-text-muted" />
-            ) : (
+            ) : error ? (
               <>
                 <FileCode size={22} className="text-text-disabled" />
-                <p className="text-[13px] text-text-muted">{error ?? "Select a file to view or edit"}</p>
+                <p className="text-[13px] text-text-muted">{error}</p>
               </>
-            )}
+            ) : null}
           </div>
         )}
       </div>

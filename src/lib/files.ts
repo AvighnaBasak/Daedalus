@@ -34,6 +34,16 @@ export function deletePath(path: string): Promise<void> {
   return invoke<void>("delete_path", { path });
 }
 
+/** Recursively copy a file/folder (used by the tree's copy → paste). */
+export function copyPath(from: string, to: string): Promise<void> {
+  return invoke<void>("copy_path", { from, to });
+}
+
+/** Reveal a path in the OS file manager (Explorer / Finder / file manager). */
+export function revealInFileManager(path: string): Promise<void> {
+  return invoke<void>("reveal_in_file_manager", { path });
+}
+
 const EXT_LANG: Record<string, string> = {
   ts: "typescript", tsx: "typescript", js: "javascript", jsx: "javascript",
   mjs: "javascript", cjs: "javascript", json: "json", md: "markdown",

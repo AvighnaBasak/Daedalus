@@ -94,6 +94,88 @@ pub fn delete_path(path: String) -> Result<(), String> {
     }
 }
 
+/// Recursively copy a file or directory to `to`. Refuses to overwrite an existing
+/// target (the tree offers rename instead). Used by the editor's copy / paste.
+#[tauri::command]
+pub fn copy_path(from: String, to: String) -> Result<(), String> {
+    let src = std::path::Path::new(&from);
+    let dst = std::path::Path::new(&to);
+    if dst.exists() {
+        return Err("Something with that name already exists.".into());
+    }
+
+    fn copy_dir(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+        fs::create_dir_all(dst)?;
+        for entry in fs::read_dir(src)? {
+            let entry = entry?;
+            let ty = entry.file_type()?;
+            let target = dst.join(entry.file_name());
+            if ty.is_dir() {
+                copy_dir(&entry.path(), &target)?;
+            } else {
+                fs::copy(entry.path(), target)?;
+            }
+        }
+        Ok(())
+    }
+
+    let meta = fs::symlink_metadata(src).map_err(|e| e.to_string())?;
+    if meta.is_dir() {
+        copy_dir(src, dst).map_err(|e| e.to_string())
+    } else {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::copy(src, dst).map(|_| ()).map_err(|e| e.to_string())
+    }
+}
+
+/// Open the OS file manager focused on `path` ("Reveal in File Explorer"):
+/// Explorer /select on Windows, Finder reveal on macOS, and the default file
+/// manager on the containing directory elsewhere.
+#[tauri::command]
+pub fn reveal_in_file_manager(path: String) -> Result<(), String> {
+    use std::process::Command;
+
+    #[cfg(target_os = "windows")]
+    {
+        let mut c = Command::new("explorer");
+        c.arg(format!("/select,{path}"));
+        crate::claude_binary::hide_console(&mut c);
+        // explorer returns a non-zero code even on success, so just spawn it.
+        c.spawn().map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let p = std::path::Path::new(&path);
+        let dir = if p.is_dir() {
+            p.to_path_buf()
+        } else {
+            p.parent().map(|x| x.to_path_buf()).unwrap_or_else(|| p.to_path_buf())
+        };
+        Command::new("xdg-open")
+            .arg(&dir)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
 /// Whether a path exists (used for reopen-last-project on launch).
 #[tauri::command]
 pub fn path_exists(path: String) -> bool {

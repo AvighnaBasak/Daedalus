@@ -11,7 +11,7 @@ shell terminal panel, a curated marketplace, an encrypted vault, and a bring-you
 provider system. Claude even learns to drive the app it lives in. Zero API cost required.
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-red.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/Platform-Windows--first-lightgrey)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%C2%B7%20Linux%20%C2%B7%20macOS-lightgrey)
 ![Shell](https://img.shields.io/badge/Shell-Tauri%202%20(no%20Electron)-black)
 
 </div>
@@ -50,8 +50,10 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
 - **Backend badge** (ANTHROPIC / OLLAMA / CUSTOM) showing what each session was spawned on, and a
   **"Provider changed — restart to apply"** chip that respawns the session (resuming its
   conversation) when you switch providers mid-flight.
-- **Model switcher** — `/model` from a menu: Opus / Sonnet / Haiku on subscription, or a live,
-  searchable catalog of every model your Ollama / API endpoint actually serves.
+- **Model switcher** — `/model` from a menu: the full Anthropic catalogue on subscription
+  (aliases plus every Opus / Sonnet / Haiku generation, and Fable — flagged because it draws on
+  credits), a free-text box for any model id, or a live, searchable catalog of every model your
+  Ollama / API endpoint actually serves.
 - **Compact button** — one click runs `/compact` to summarize and prune context.
 - **Snippets** — per-project snippet library, pasted straight into the live CLI.
 - **Drag & drop** — drop any file (screenshots included) onto the terminal and its quoted path
@@ -65,9 +67,9 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
 
 ### The terminal panel (real shells)
 
-- **Bottom-docked shell terminals** (PowerShell on Windows) — `Ctrl+`` ` or `Ctrl+J` to toggle,
-  or the panel button in the session header. Start servers, kill processes, run anything —
-  without spending Claude tokens on it.
+- **Bottom-docked shell terminals** — PowerShell on Windows, your `$SHELL` (bash/zsh/fish) on
+  Linux and macOS — `Ctrl+`` ` or `Ctrl+J` to toggle, or the panel button in the session header.
+  Start servers, kill processes, run anything — without spending Claude tokens on it.
 - **Multiple tabs**, each opened in the active project's directory; every shell keeps running
   while the panel is collapsed; drag the top edge to resize.
 - Same truecolor xterm rendering, fonts, and scrollback as the main terminal.
@@ -93,8 +95,12 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
 - **Live git decorations** — VS Code-style letters and colors: `U` untracked (green), `M` modified
   (amber), `A` added (green), `D` deleted (red, strikethrough), `R` renamed (blue), plus an amber
   dot on any folder containing changes. Auto-refreshes every 5 seconds.
-- **File operations** — right-click context menu: New file, New folder, Rename, Delete
-  (two-step confirm); inline naming inputs right in the tree; toolbar buttons for quick creation.
+- **File operations** — a full VS Code-style right-click menu: New file / New folder, Open in
+  integrated terminal, Reveal in file explorer, Cut / Copy / Paste, Copy path & Copy relative path,
+  Rename (`F2`), Delete (`Del`, with confirm); inline naming inputs right in the tree.
+- **Drag to rearrange** — drag any file or folder onto another folder to move it, or onto empty
+  space to move it back out to the project root. Hold **Shift** (range) or **Ctrl/Cmd** (toggle) to
+  select several at once, then drag or delete them together.
 - **Multi-tab Monaco editor** — open as many files as you like; per-tab dirty dots; close
   buttons; `Ctrl+S` to save; tabs auto-close when their file is deleted.
 - **Full Dark+-style syntax colors** on the matte-black ground, for ~30 languages, with
@@ -206,8 +212,9 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
   choice, then your first project. No subscription? It tells you exactly how to run free.
 - **Settings** — install/uninstall the CLI, switch providers, toggle lean context, control
   startup behavior, manage the Daedalus skill (with the bridge address shown), re-run onboarding.
-- **Installers** — NSIS `.exe` and `.msi`, per-user (no admin), WebView2 bootstrapped
-  automatically; no console-window flashes anywhere.
+- **Installers** — Windows NSIS `.exe` / `.msi` (per-user, no admin, WebView2 bootstrapped),
+  Linux `.deb` / `.rpm` / `.AppImage`, and a universal macOS `.dmg`; no console-window flashes
+  anywhere. All cut by one GitHub Actions release workflow.
 
 ---
 
@@ -215,7 +222,7 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
 
 | Layer | Tech |
 |---|---|
-| Shell | [Tauri 2](https://tauri.app) — Rust core + WebView2 |
+| Shell | [Tauri 2](https://tauri.app) — Rust core + OS WebView (WebView2 / WebKitGTK / WebKit) |
 | Frontend | React 19 · Vite · TypeScript · Tailwind CSS v4 |
 | Terminal | [xterm.js](https://xtermjs.org) over [`portable-pty`](https://docs.rs/portable-pty/) (ConPTY) |
 | Editor | [Monaco](https://microsoft.github.io/monaco-editor/) (lazy-loaded, locally bundled) |
@@ -226,28 +233,59 @@ provider system. Claude even learns to drive the app it lives in. Zero API cost 
 
 ## Getting started
 
-### Prerequisites (Windows)
+Daedalus runs on **Windows, Linux and macOS**. Everything below is cross-platform; the only
+per-OS differences are the system prerequisites and the installer format.
+
+### Prerequisites
 
 1. **[Claude Code CLI](https://docs.anthropic.com/en/docs/claude-code)** — or let Daedalus's
-   onboarding install it for you (`npm install -g @anthropic-ai/claude-code`).
-2. **WebView2 runtime** — preinstalled on Windows 11; the installer bootstraps it otherwise.
-3. No Claude subscription? Pick **Ollama** or an **API key** during onboarding — total cost $0
+   onboarding install it for you (`npm install -g @anthropic-ai/claude-code`, which runs the same
+   way on every platform).
+2. **`git`** on your `PATH` (for the diff viewer, worktrees and checkpoints).
+3. A WebView runtime: **WebView2** on Windows (preinstalled on Win 11, otherwise bootstrapped by
+   the installer), **WebKitGTK 4.1** on Linux (see below), the system WebKit on macOS.
+4. No Claude subscription? Pick **Ollama** or an **API key** during onboarding — total cost $0
    with local models.
 
 ### Install
 
-Run `Daedalus_x64-setup.exe` (NSIS) or the `.msi` — per-user, no admin required.
+| OS | Download | Notes |
+|---|---|---|
+| **Windows** | `Daedalus_x64-setup.exe` (NSIS) or `.msi` | Per-user, no admin required. |
+| **Linux (Debian/Ubuntu)** | `Daedalus_*_amd64.deb` | `sudo apt install ./Daedalus_*_amd64.deb` |
+| **Linux (Fedora/openSUSE)** | `Daedalus-*.x86_64.rpm` | `sudo dnf install ./Daedalus-*.rpm` |
+| **Linux (any distro)** | `Daedalus_*_amd64.AppImage` | `chmod +x` it and run — no install needed. |
+| **macOS** | `Daedalus_universal.dmg` | Universal (Apple Silicon + Intel). |
+
+All installers are produced by the [release workflow](.github/workflows/release.yml) — push a
+`v*` tag (or run it manually from the Actions tab) to build and attach every platform's artifacts
+to a GitHub release. Linux binaries can only be built on Linux (Tauri does not cross-compile), so
+that workflow is the supported way to cut a Linux build.
 
 ### Build from source
 
 ```bash
-# Needs Node 20+, Rust (MSVC toolchain), and VS Build Tools C++ workload
+# All platforms need: Node 20+, Rust (stable), and git.
 git clone https://github.com/AvighnaBasak/Daedalus.git
 cd Daedalus
 npm install
 npm run tauri dev      # develop
 npm run tauri build    # produce installers in src-tauri/target/release/bundle/
 ```
+
+**Windows** additionally needs the MSVC toolchain + VS Build Tools "Desktop development with C++".
+
+**Linux** additionally needs the WebKitGTK / GTK development headers. On Debian/Ubuntu:
+
+```bash
+sudo apt-get install libwebkit2gtk-4.1-dev libgtk-3-dev libappindicator3-dev \
+                     librsvg2-dev patchelf libssl-dev build-essential
+```
+
+On Fedora: `sudo dnf install webkit2gtk4.1-devel gtk3-devel libappindicator-gtk3-devel \
+librsvg2-devel openssl-devel patchelf` (plus `@development-tools`).
+
+**macOS** additionally needs the Xcode Command Line Tools (`xcode-select --install`).
 
 ---
 

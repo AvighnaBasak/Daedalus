@@ -59,8 +59,8 @@ use commands::usage::{
 use doctor::probe_claude;
 use bridge::{bridge_port, preview_probe};
 use files::{
-    create_dir, create_file, delete_path, get_lean_context, list_dir, path_exists,
-    read_text_file, rename_path, set_lean_context, write_text_file,
+    copy_path, create_dir, create_file, delete_path, get_lean_context, list_dir, path_exists,
+    read_text_file, rename_path, reveal_in_file_manager, set_lean_context, write_text_file,
 };
 use skill::{install_skill, skill_installed};
 use git::{
@@ -365,6 +365,8 @@ fn main() {
             create_dir,
             rename_path,
             delete_path,
+            copy_path,
+            reveal_in_file_manager,
             path_exists,
             // Daedalus bridge (Claude drives the app) + preview probing
             bridge_port,

@@ -246,6 +246,18 @@ export default function App() {
     setTermOpen(true);
   }, []);
 
+  // Open a shell terminal rooted at a specific directory (tree "Open in
+  // Integrated Terminal"). Falls back to the active project cwd.
+  const newShellTermAt = useCallback(async (dir?: string) => {
+    let cwd = dir || activeCwdRef.current;
+    if (!cwd) cwd = await invoke<string>("get_home_directory").catch(() => null as unknown as string);
+    if (!cwd) cwd = ".";
+    const id = crypto.randomUUID();
+    setShellTerms((prev) => [...prev, { id, cwd: cwd!, title: basename(cwd!) || "shell" }]);
+    setTermActive(id);
+    setTermOpen(true);
+  }, []);
+
   const closeShellTerm = useCallback((id: string) => {
     setShellTerms((prev) => {
       const next = prev.filter((t) => t.id !== id);
@@ -297,13 +309,17 @@ export default function App() {
       openPreview(url);
       showToast(`Dev server detected — previewing ${url}`);
     };
+    // Tree "Open in Integrated Terminal" → spawn a shell rooted at that dir.
+    const onOpenTerminalAt = (e: Event) => void newShellTermAt((e as CustomEvent<string>).detail);
     window.addEventListener("daedalus:open-preview", onOpenPreview);
     window.addEventListener("daedalus:server-detected", onServer);
+    window.addEventListener("daedalus:open-terminal-at", onOpenTerminalAt);
     return () => {
       window.removeEventListener("daedalus:open-preview", onOpenPreview);
       window.removeEventListener("daedalus:server-detected", onServer);
+      window.removeEventListener("daedalus:open-terminal-at", onOpenTerminalAt);
     };
-  }, [openPreview, showToast]);
+  }, [openPreview, showToast, newShellTermAt]);
 
   // Claude drives the house: bridge events raised by the CLI via curl.
   useEffect(() => {

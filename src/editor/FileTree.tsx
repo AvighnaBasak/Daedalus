@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronRight,
   File as FileIcon,
@@ -14,6 +14,11 @@ import {
   RotateCw,
   Pencil,
   Trash2,
+  Scissors,
+  Copy,
+  ClipboardPaste,
+  TerminalSquare,
+  FolderSearch,
 } from "lucide-react";
 import {
   listDir,
@@ -21,6 +26,8 @@ import {
   createDir,
   renamePath,
   deletePath,
+  copyPath,
+  revealInFileManager,
   type DirEntry,
 } from "@/lib/files";
 import { gitStatus, type FileChange } from "@/lib/git";
@@ -86,7 +93,6 @@ interface CtxMenu {
   x: number;
   y: number;
   entry: DirEntry | null; // null = tree background (root scope)
-  confirmDelete?: boolean;
 }
 
 interface Editing {
@@ -94,6 +100,11 @@ interface Editing {
   /** Directory the input lives in (create) or the entry being renamed. */
   dir: string;
   entry?: DirEntry;
+}
+
+interface Clipboard {
+  paths: string[];
+  mode: "cut" | "copy";
 }
 
 export function FileTree({
@@ -116,7 +127,16 @@ export function FileTree({
   const [editing, setEditing] = useState<Editing | null>(null);
   const [opError, setOpError] = useState<string | null>(null);
 
+  // multi-select + clipboard + drag/drop
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [clipboard, setClipboard] = useState<Clipboard | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null); // folder path, or "" for root
+  const [pendingDelete, setPendingDelete] = useState<string[] | null>(null);
+  const dragPathsRef = useRef<string[]>([]);
+
   const sep = rootPath.includes("\\") ? "\\" : "/";
+  const parentOf = (p: string) => p.slice(0, p.lastIndexOf(sep));
 
   const loadDir = useCallback(
     async (dirPath: string) => {
@@ -166,6 +186,8 @@ export function FileTree({
     loadRoot();
     setExpanded(new Set());
     setChildren({});
+    setSelected(new Set());
+    setAnchor(null);
     void refreshGit();
     const t = setInterval(refreshGit, 5000);
     return () => clearInterval(t);
@@ -197,13 +219,126 @@ export function FileTree({
     [children, loadDir],
   );
 
+  /* ---------- visible order + lookup (for range-select and actions) ---------- */
+
+  const visibleOrder = useMemo(() => {
+    const order: string[] = [];
+    const walk = (entries: DirEntry[]) => {
+      for (const e of entries) {
+        order.push(e.path);
+        if (e.is_dir && expanded.has(e.path) && children[e.path]) walk(children[e.path]);
+      }
+    };
+    walk(roots);
+    return order;
+  }, [roots, children, expanded]);
+
+  const entryMap = useMemo(() => {
+    const m = new Map<string, DirEntry>();
+    const walk = (entries: DirEntry[]) => {
+      for (const e of entries) {
+        m.set(e.path, e);
+        if (e.is_dir && children[e.path]) walk(children[e.path]);
+      }
+    };
+    walk(roots);
+    return m;
+  }, [roots, children]);
+
+  /* ---------- selection ---------- */
+
+  const selectOnly = (path: string) => {
+    setSelected(new Set([path]));
+    setAnchor(path);
+  };
+
+  const onRowClick = (entry: DirEntry, e: React.MouseEvent) => {
+    if (e.shiftKey && anchor) {
+      const a = visibleOrder.indexOf(anchor);
+      const b = visibleOrder.indexOf(entry.path);
+      if (a !== -1 && b !== -1) {
+        const [lo, hi] = a < b ? [a, b] : [b, a];
+        setSelected(new Set(visibleOrder.slice(lo, hi + 1)));
+      }
+      return;
+    }
+    if (e.metaKey || e.ctrlKey) {
+      setSelected((prev) => {
+        const n = new Set(prev);
+        if (n.has(entry.path)) n.delete(entry.path);
+        else n.add(entry.path);
+        return n;
+      });
+      setAnchor(entry.path);
+      return;
+    }
+    selectOnly(entry.path);
+    if (entry.is_dir) void toggle(entry);
+    else onOpen(entry);
+  };
+
+  /* ---------- drag & drop (move / rearrange) ---------- */
+
+  const onDragStart = (entry: DirEntry, e: React.DragEvent) => {
+    let paths: string[];
+    if (selected.has(entry.path) && selected.size > 1) {
+      paths = [...selected];
+    } else {
+      paths = [entry.path];
+      selectOnly(entry.path);
+    }
+    dragPathsRef.current = paths;
+    e.dataTransfer.effectAllowed = "move";
+    try {
+      e.dataTransfer.setData("text/plain", paths.join("\n"));
+    } catch {
+      /* some webviews restrict setData; the ref is the source of truth */
+    }
+  };
+
+  const moveInto = useCallback(
+    async (targetDir: string) => {
+      const paths = dragPathsRef.current;
+      dragPathsRef.current = [];
+      setDragOver(null);
+      if (!paths.length) return;
+      const affected = new Set<string>();
+      const tN = norm(targetDir);
+      for (const src of paths) {
+        const srcParent = parentOf(src);
+        if (norm(srcParent) === tN) continue; // already in this dir
+        // never move a folder into itself or its own subtree
+        if (tN === norm(src) || tN.startsWith(norm(src) + "/")) continue;
+        const name = src.split(/[\\/]/).pop()!;
+        const dest = `${targetDir}${sep}${name}`;
+        try {
+          await renamePath(src, dest);
+          affected.add(srcParent);
+          onDeleted?.(src); // old path is gone — close any stale tab under it
+        } catch (err) {
+          setOpError(String(err));
+        }
+      }
+      // Make sure the destination is expanded and everything reloads.
+      if (tN !== norm(rootPath)) setExpanded((prev) => new Set(prev).add(targetDir));
+      affected.add(targetDir);
+      for (const dir of affected) {
+        if (norm(dir) === norm(rootPath)) loadRoot();
+        else await loadDir(dir);
+      }
+      setSelected(new Set());
+      void refreshGit();
+    },
+    [rootPath, sep, loadDir, loadRoot, onDeleted, refreshGit],
+  );
+
   /* ---------- file operations ---------- */
 
   const startCreate = (kind: "create-file" | "create-dir", scope: DirEntry | null) => {
     const dir = scope
       ? scope.is_dir
         ? scope.path
-        : scope.path.slice(0, scope.path.lastIndexOf(sep))
+        : parentOf(scope.path)
       : rootPath;
     if (norm(dir) !== norm(rootPath) && !expanded.has(dir)) {
       setExpanded((prev) => new Set(prev).add(dir));
@@ -223,7 +358,7 @@ export function FileTree({
     setOpError(null);
     try {
       if (editing.kind === "rename" && editing.entry) {
-        const parent = editing.entry.path.slice(0, editing.entry.path.lastIndexOf(sep));
+        const parent = parentOf(editing.entry.path);
         await renamePath(editing.entry.path, `${parent}${sep}${clean}`);
         await loadDir(parent === "" ? rootPath : parent);
         if (norm(parent) === norm(rootPath)) loadRoot();
@@ -240,19 +375,83 @@ export function FileTree({
     }
   };
 
-  const doDelete = async (entry: DirEntry) => {
+  const doDeleteMany = async (paths: string[]) => {
+    setPendingDelete(null);
     setMenu(null);
     setOpError(null);
-    try {
-      await deletePath(entry.path);
-      const parent = entry.path.slice(0, entry.path.lastIndexOf(sep));
-      await loadDir(parent);
-      if (norm(parent) === norm(rootPath)) loadRoot();
-      onDeleted?.(entry.path);
-      void refreshGit();
-    } catch (e) {
-      setOpError(String(e));
+    const parents = new Set<string>();
+    for (const p of paths) {
+      try {
+        await deletePath(p);
+        parents.add(parentOf(p));
+        onDeleted?.(p);
+      } catch (e) {
+        setOpError(String(e));
+      }
     }
+    for (const dir of parents) {
+      if (norm(dir) === norm(rootPath)) loadRoot();
+      else await loadDir(dir);
+    }
+    setSelected(new Set());
+    void refreshGit();
+  };
+
+  /* ---------- clipboard (cut / copy / paste) ---------- */
+
+  // Which paths a menu action targets: the multi-selection if the clicked row is
+  // part of it, otherwise just the clicked row.
+  const menuTargets = (entry: DirEntry | null): string[] => {
+    if (!entry) return [];
+    return selected.has(entry.path) && selected.size > 1 ? [...selected] : [entry.path];
+  };
+
+  const paste = async (entry: DirEntry | null) => {
+    setMenu(null);
+    if (!clipboard) return;
+    const targetDir = entry ? (entry.is_dir ? entry.path : parentOf(entry.path)) : rootPath;
+    const tN = norm(targetDir);
+    setOpError(null);
+    for (const src of clipboard.paths) {
+      if (tN === norm(src) || tN.startsWith(norm(src) + "/")) continue;
+      const name = src.split(/[\\/]/).pop()!;
+      const dest = `${targetDir}${sep}${name}`;
+      try {
+        if (clipboard.mode === "copy") await copyPath(src, dest);
+        else {
+          if (norm(parentOf(src)) === tN) continue;
+          await renamePath(src, dest);
+          onDeleted?.(src);
+        }
+      } catch (e) {
+        setOpError(String(e));
+      }
+    }
+    if (tN !== norm(rootPath)) setExpanded((prev) => new Set(prev).add(targetDir));
+    if (norm(targetDir) === norm(rootPath)) loadRoot();
+    else await loadDir(targetDir);
+    if (clipboard.mode === "cut") setClipboard(null);
+    void refreshGit();
+  };
+
+  const copyToOsClipboard = async (text: string) => {
+    setMenu(null);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      /* clipboard blocked */
+    }
+  };
+
+  const relativePath = (p: string) =>
+    norm(p).startsWith(norm(rootPath) + "/")
+      ? p.slice(rootPath.length).replace(/^[\\/]/, "")
+      : (p.split(/[\\/]/).pop() ?? p);
+
+  const openInTerminal = (entry: DirEntry | null) => {
+    setMenu(null);
+    const dir = entry ? (entry.is_dir ? entry.path : parentOf(entry.path)) : rootPath;
+    window.dispatchEvent(new CustomEvent("daedalus:open-terminal-at", { detail: dir }));
   };
 
   /* ---------- rendering ---------- */
@@ -282,6 +481,7 @@ export function FileTree({
     entries.map((entry) => {
       const isRenaming = editing?.kind === "rename" && editing.entry?.path === entry.path;
       const git = gitMap[norm(entry.path)];
+      const cut = clipboard?.mode === "cut" && clipboard.paths.includes(entry.path);
       return (
         <div key={entry.path}>
           {isRenaming ? (
@@ -292,13 +492,42 @@ export function FileTree({
               depth={depth}
               expanded={expanded.has(entry.path)}
               active={entry.path === activePath}
+              selected={selected.has(entry.path)}
+              cut={cut}
+              dropTarget={entry.is_dir && dragOver === entry.path}
               git={git}
-              onClick={() => (entry.is_dir ? toggle(entry) : onOpen(entry))}
+              onClick={(e) => onRowClick(entry, e)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 e.stopPropagation();
+                if (!selected.has(entry.path)) selectOnly(entry.path);
                 setMenu({ x: e.clientX, y: e.clientY, entry });
               }}
+              onDragStart={(e) => onDragStart(entry, e)}
+              onDragOver={
+                entry.is_dir
+                  ? (e) => {
+                      // Stop the bubble so the root container's handler doesn't
+                      // steal this folder as the highlighted drop target.
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "move";
+                      if (dragOver !== entry.path) setDragOver(entry.path);
+                    }
+                  : undefined
+              }
+              onDragLeave={
+                entry.is_dir ? () => setDragOver((d) => (d === entry.path ? null : d)) : undefined
+              }
+              onDrop={
+                entry.is_dir
+                  ? (e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      void moveInto(entry.path);
+                    }
+                  : undefined
+              }
             />
           )}
           {entry.is_dir && expanded.has(entry.path) && (
@@ -312,13 +541,15 @@ export function FileTree({
       );
     });
 
+  const hasClip = !!clipboard;
+
   return (
     <div className="flex h-full flex-col">
       <div className="flex h-8 shrink-0 items-center justify-between border-b border-border px-2">
         <span className="mono-label truncate">Files</span>
         <div className="flex items-center gap-1.5">
           <button
-            onClick={() => startCreate("create-file", null)}
+            onClick={() => startCreate("create-file", entryMap.get([...selected][0] ?? "") ?? null)}
             className="text-text-disabled hover:text-text"
             title="New file"
             aria-label="New file"
@@ -326,7 +557,7 @@ export function FileTree({
             <FilePlus size={12} />
           </button>
           <button
-            onClick={() => startCreate("create-dir", null)}
+            onClick={() => startCreate("create-dir", entryMap.get([...selected][0] ?? "") ?? null)}
             className="text-text-disabled hover:text-text"
             title="New folder"
             aria-label="New folder"
@@ -351,12 +582,65 @@ export function FileTree({
       {opError && (
         <p className="border-b border-border bg-accent-dim px-2 py-1 text-[10px] text-accent-hover">{opError}</p>
       )}
+      {pendingDelete && (
+        <div className="flex items-center gap-2 border-b border-border bg-accent-dim px-2 py-1.5 text-[11px] text-accent-hover">
+          <span className="flex-1 truncate">
+            Delete {pendingDelete.length} item{pendingDelete.length === 1 ? "" : "s"}? This cannot be undone.
+          </span>
+          <button
+            onClick={() => void doDeleteMany(pendingDelete)}
+            className="rounded-[var(--r-1)] bg-accent px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-accent-hover"
+          >
+            Delete
+          </button>
+          <button onClick={() => setPendingDelete(null)} className="text-text-muted hover:text-text">
+            Cancel
+          </button>
+        </div>
+      )}
       <div
-        className="min-h-0 flex-1 overflow-auto py-1"
+        className={cn(
+          "min-h-0 flex-1 overflow-auto py-1",
+          dragOver === "" && "bg-overlay/40 ring-1 ring-inset ring-border-strong",
+        )}
         onContextMenu={(e) => {
           e.preventDefault();
           setMenu({ x: e.clientX, y: e.clientY, entry: null });
         }}
+        onDragOver={(e) => {
+          // Dropping on empty space (or the root scroll area) moves items to root.
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+          if (dragOver !== "") setDragOver("");
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setDragOver((d) => (d === "" ? null : d));
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          void moveInto(rootPath);
+        }}
+        onKeyDown={(e) => {
+          if (editing) return;
+          if (e.key === "Delete" && selected.size > 0) {
+            e.preventDefault();
+            setPendingDelete([...selected]);
+          } else if (e.key === "F2" && selected.size === 1) {
+            const entry = entryMap.get([...selected][0]);
+            if (entry) {
+              setOpError(null);
+              setEditing({ kind: "rename", dir: entry.path, entry });
+            }
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "c" && selected.size > 0) {
+            setClipboard({ paths: [...selected], mode: "copy" });
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "x" && selected.size > 0) {
+            setClipboard({ paths: [...selected], mode: "cut" });
+          } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "v" && clipboard) {
+            const entry = selected.size === 1 ? entryMap.get([...selected][0]) ?? null : null;
+            void paste(entry);
+          }
+        }}
+        tabIndex={0}
       >
         {editing && editing.kind !== "rename" && norm(editing.dir) === norm(rootPath) &&
           renderInput(0, editing.kind === "create-dir")}
@@ -365,8 +649,11 @@ export function FileTree({
 
       {menu && (
         <div
-          className="elev-2 fixed z-[100] w-44 rounded-[var(--r-2)] border border-border-strong bg-overlay py-1"
-          style={{ left: menu.x, top: menu.y }}
+          className="elev-2 fixed z-[100] w-52 rounded-[var(--r-2)] border border-border-strong bg-overlay py-1"
+          style={{
+            left: Math.min(menu.x, window.innerWidth - 220),
+            top: Math.min(menu.y, window.innerHeight - 340),
+          }}
           onClick={(e) => e.stopPropagation()}
         >
           <MenuItem icon={<FilePlus size={12} />} onClick={() => startCreate("create-file", menu.entry)}>
@@ -375,11 +662,67 @@ export function FileTree({
           <MenuItem icon={<FolderPlus size={12} />} onClick={() => startCreate("create-dir", menu.entry)}>
             New folder
           </MenuItem>
+
+          <Divider />
+          <MenuItem icon={<TerminalSquare size={12} />} onClick={() => openInTerminal(menu.entry)}>
+            Open in integrated terminal
+          </MenuItem>
+          {menu.entry && (
+            <MenuItem
+              icon={<FolderSearch size={12} />}
+              onClick={() => {
+                setMenu(null);
+                void revealInFileManager(menu.entry!.path);
+              }}
+            >
+              Reveal in file explorer
+            </MenuItem>
+          )}
+
           {menu.entry && (
             <>
-              <div className="mx-2 my-1 h-px bg-border" />
+              <Divider />
+              <MenuItem
+                icon={<Scissors size={12} />}
+                shortcut="Ctrl+X"
+                onClick={() => {
+                  setClipboard({ paths: menuTargets(menu.entry), mode: "cut" });
+                  setMenu(null);
+                }}
+              >
+                Cut
+              </MenuItem>
+              <MenuItem
+                icon={<Copy size={12} />}
+                shortcut="Ctrl+C"
+                onClick={() => {
+                  setClipboard({ paths: menuTargets(menu.entry), mode: "copy" });
+                  setMenu(null);
+                }}
+              >
+                Copy
+              </MenuItem>
+            </>
+          )}
+          {hasClip && (
+            <MenuItem icon={<ClipboardPaste size={12} />} shortcut="Ctrl+V" onClick={() => void paste(menu.entry)}>
+              Paste
+            </MenuItem>
+          )}
+
+          {menu.entry && (
+            <>
+              <Divider />
+              <MenuItem icon={<Copy size={12} />} onClick={() => void copyToOsClipboard(menu.entry!.path)}>
+                Copy path
+              </MenuItem>
+              <MenuItem icon={<Copy size={12} />} onClick={() => void copyToOsClipboard(relativePath(menu.entry!.path))}>
+                Copy relative path
+              </MenuItem>
+              <Divider />
               <MenuItem
                 icon={<Pencil size={12} />}
+                shortcut="F2"
                 onClick={() => {
                   setOpError(null);
                   setEditing({ kind: "rename", dir: menu.entry!.path, entry: menu.entry! });
@@ -388,18 +731,17 @@ export function FileTree({
               >
                 Rename
               </MenuItem>
-              {menu.confirmDelete ? (
-                <MenuItem icon={<Trash2 size={12} />} danger onClick={() => void doDelete(menu.entry!)}>
-                  Confirm delete?
-                </MenuItem>
-              ) : (
-                <MenuItem
-                  icon={<Trash2 size={12} />}
-                  onClick={() => setMenu({ ...menu, confirmDelete: true })}
-                >
-                  Delete
-                </MenuItem>
-              )}
+              <MenuItem
+                icon={<Trash2 size={12} />}
+                shortcut="Del"
+                danger
+                onClick={() => {
+                  setPendingDelete(menuTargets(menu.entry));
+                  setMenu(null);
+                }}
+              >
+                Delete
+              </MenuItem>
             </>
           )}
         </div>
@@ -408,15 +750,21 @@ export function FileTree({
   );
 }
 
+function Divider() {
+  return <div className="mx-2 my-1 h-px bg-border" />;
+}
+
 function MenuItem({
   children,
   icon,
   danger,
+  shortcut,
   onClick,
 }: {
   children: React.ReactNode;
   icon: React.ReactNode;
   danger?: boolean;
+  shortcut?: string;
   onClick: () => void;
 }) {
   return (
@@ -428,7 +776,8 @@ function MenuItem({
       )}
     >
       {icon}
-      {children}
+      <span className="flex-1">{children}</span>
+      {shortcut && <span className="text-[10px] text-text-disabled">{shortcut}</span>}
     </button>
   );
 }
@@ -438,27 +787,52 @@ function Row({
   depth,
   expanded,
   active,
+  selected,
+  cut,
+  dropTarget,
   git,
   onClick,
   onContextMenu,
+  onDragStart,
+  onDragOver,
+  onDragLeave,
+  onDrop,
 }: {
   entry: DirEntry;
   depth: number;
   expanded: boolean;
   active: boolean;
+  selected: boolean;
+  cut: boolean;
+  dropTarget: boolean;
   git?: string;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent) => void;
   onContextMenu: (e: React.MouseEvent) => void;
+  onDragStart: (e: React.DragEvent) => void;
+  onDragOver?: (e: React.DragEvent) => void;
+  onDragLeave?: (e: React.DragEvent) => void;
+  onDrop?: (e: React.DragEvent) => void;
 }) {
   const fileGit = git && git !== "dir-dirty" ? git : undefined;
   const nameColor = fileGit ? GIT_COLOR[fileGit] : undefined;
   return (
     <button
+      draggable
       onClick={onClick}
       onContextMenu={onContextMenu}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
       className={cn(
         "flex w-full items-center gap-1.5 py-[3px] pr-2 text-left text-[12px] transition-colors",
-        active ? "bg-surface-raised text-text-emphasis" : "text-text-secondary hover:bg-overlay hover:text-text",
+        selected
+          ? "bg-accent-dim text-text-emphasis"
+          : active
+            ? "bg-surface-raised text-text-emphasis"
+            : "text-text-secondary hover:bg-overlay hover:text-text",
+        dropTarget && "ring-1 ring-inset ring-accent",
+        cut && "opacity-50",
       )}
       style={{ paddingLeft: `${8 + depth * 12}px` }}
     >

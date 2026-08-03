@@ -41,3 +41,6 @@ CLAUDE.md
 .claude/
 
 .env
+
+# The marketing site lives in its own standalone repo (AvighnaBasak/daedalus-web)
+daedalus-web/
